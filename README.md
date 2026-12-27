@@ -88,7 +88,7 @@ By default `.env` uses `AI_PROVIDER=mock` (smart deterministic heuristics for ze
   ```env
   AI_PROVIDER=gemini
   AI_API_KEY=your-gemini-api-key
-  AI_MODEL=gemini-2.5-flash
+  AI_MODEL=gemini-3.5-flash-lite
   ```
 - **Groq / OpenRouter / OpenAI (OpenAI-compatible)**:
   ```env
@@ -179,10 +179,46 @@ pnpm test:e2e
 ```
 
 ### Verified Results
-- **Unit & Integration Suite**: **22/22 tests passed** (`@mirro/shared`, `@mirro/api`, `@mirro/sync`, `@mirro/ai-worker`, `@mirro/web`).
+- **Unit & Integration Suite**: **23/23 tests passed** (`@mirro/shared`, `@mirro/api`, `@mirro/sync`, `@mirro/ai-worker`, `@mirro/web`).
 - **Playwright Multi-Browser E2E (Real Chrome)**: **5/5 tests passed**:
   - 6 concurrent Chrome browsers + 4 simultaneous REST object creates → 10/10 objects converged across all 6 browsers with zero lost edits.
   - Read-only `viewer` role enforcement + live sync.
   - Offline IndexedDB edit + reconnect merge + live version restore.
   - Async AI Facilitator (URL shortener diagram + cross-browser `Ctrl+Z` global undo + sticky clustering + board summary).
-  - **2,000-object real Chrome cold load**: **~1.28s** (`< 2.0s` target) with smooth 15-step panning across 2,000 objects.
+  - **2,000-object real Chrome cold load**: **~1.29s** (`< 2.0s` target) with smooth 15-step panning across 2,000 objects.
+
+---
+
+## Test Logins & Quick Verification
+
+1. **Interactive browser signup**: Open `https://mirro.hedg.co.in` (or `http://localhost:5173` locally) in an incognito window and click **Sign Up** — any email/password creates an account and provisions a default workspace immediately.
+2. **Instant 4-role test session (automated eval hook)**:
+   ```bash
+   curl -s -X POST https://mirro.hedg.co.in/api/eval/session
+   ```
+   Returns a fresh `board_id` and JWTs for all four roles (`owner_token`, `editor_token`, `commenter_token`, `viewer_token`). You can open any role directly in separate incognito tabs via:
+   `https://mirro.hedg.co.in/boards/<board_id>?token=<role_token>`
+
+---
+
+## Feature Status
+
+| Area | Requirement | Status |
+|---|---|---|
+| **M1** | Auth, workspaces, boards, server-side RBAC (`owner`, `editor`, `commenter`, `viewer`), share links | Complete |
+| **M2** | Infinite pan/zoom canvas, 6 primitives (`sticky`, `rect`, `ellipse`, `text`, `connector`, `frame`), select/move/resize, per-user undo/redo | Complete |
+| **M3** | Realtime Yjs CRDT sync, live cursors & names, 10+ concurrent editors, offline IndexedDB reconnect merge | Complete |
+| **M4** | Batched `BYTEA` deltas, atomic snapshot compaction, version history & forward-CRDT restore, `<2s` load at 2,000 objects | Complete |
+| **M5** | Object & canvas comment threads, `@mentions`, resolve/reopen, live notifications | Complete |
+| **M6** | Async AI Facilitator: (a) sticky clustering, (b) text-to-diagram, (c) board summary — synced via CRDT & globally undoable | Complete |
+| **G1** | PNG, SVG, PDF export + Retro, User Journey, System Architecture templates | Complete |
+| **G2** | Smooth 60 FPS panning at 2,000 objects (`RBush` viewport culling + low-zoom LOD) | Complete |
+| **Eval Hooks** | `POST /api/eval/session`, `GET/POST/PATCH /api/boards/{id}/objects` via live CRDT (`ENABLE_EVAL_HOOKS=true`) | Complete |
+| **Docs** | `README.md`, `ARCHITECTURE.md`, `.env.example` | Complete |
+
+---
+
+## AI Usage Log
+
+- **Development assistance**: Used an AI coding assistant (Antigravity / Gemini) iteratively across architecture planning, monorepo scaffolding, Drizzle schema & Yjs protocol implementation, line-by-line edge-case auditing (18 bugs identified and fixed), Playwright multi-browser E2E testing, and Docker/Nginx VPS deployment tuning. All generated code was reviewed, typechecked, unit-tested (23/23), E2E-tested in real Chrome (5/5), and verified live on the VPS.
+- **Runtime AI Facilitator**: Powered by Google Gemini (`gemini-3.5-flash-lite` via Google AI Studio) with 3-attempt exponential retry on transient `429`/`503` responses and a deterministic structured-layout fallback engine so jobs never silently fail under free-tier rate limits.
