@@ -1,0 +1,152 @@
+# Production / VPS multi-service stack with automatic DB migrations & Caddy auto-HTTPS/WSS
+# Usage on VPS:
+#   1. Copy .env.example to .env and set strong secrets + DOMAIN=your-domain.com
+#   2. docker compose -f docker-compose.prod.yml up -d --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mirro}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-mirro}
+    volumes:
+      - mirro_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mirro} -d ${POSTGRES_DB:-mirro}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - mirro_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    restart: "no"
+    command: ["pnpm", "--filter", "@mirro/db", "db:migrate"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  sync:
+    build:
+      context: .
+      dockerfile: docker/sync.Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      SYNC_PORT: 4001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+      SYNC_FLUSH_INTERVAL_MS: ${SYNC_FLUSH_INTERVAL_MS:-200}
+      SYNC_COMPACT_AFTER_UPDATES: ${SYNC_COMPACT_AFTER_UPDATES:-200}
+      SYNC_AUTO_VERSION_INTERVAL_MS: ${SYNC_AUTO_VERSION_INTERVAL_MS:-600000}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
+      REDIS_URL: redis://redis:6379
+      SYNC_INTERNAL_URL: http://sync:4001
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      sync:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ai-worker:
+    build:
+      context: .
+      dockerfile: docker/ai-worker.Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
+      REDIS_URL: redis://redis:6379
+      SYNC_INTERNAL_URL: http://sync:4001
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-gemini-2.5-flash}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      sync:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - mirro_caddy_data:/data
+      - mirro_caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      sync:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+volumes:
+  mirro_pg_data:
+  mirro_redis_data:
+  mirro_caddy_data:
+  mirro_caddy_config:

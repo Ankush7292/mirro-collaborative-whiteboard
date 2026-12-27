@@ -1,0 +1,22 @@
+{
+  "name": "@mirro/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fractional-indexing": "^3.2.0",
+    "lib0": "^0.2.105",
+    "yjs": "^13.6.24",
+    "zod": "^3.24.2"
+  }
+}

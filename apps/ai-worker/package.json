@@ -1,0 +1,27 @@
+{
+  "name": "@mirro/ai-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^1.1.4",
+    "@mirro/db": "workspace:*",
+    "@mirro/shared": "workspace:*",
+    "bullmq": "^5.45.2",
+    "dotenv": "^16.4.7",
+    "ioredis": "^5.6.1",
+    "nanoid": "^5.1.5",
+    "tsx": "^4.19.3",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@mirro/sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@mirro/db": "workspace:*",
+    "@mirro/shared": "workspace:*",
+    "dotenv": "^16.4.7",
+    "ioredis": "^5.6.1",
+    "jsonwebtoken": "^9.0.2",
+    "lib0": "^0.2.105",
+    "nanoid": "^5.1.5",
+    "tsx": "^4.19.3",
+    "ws": "^8.18.1",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.24",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^22.13.10",
+    "@types/ws": "^8.18.0"
+  }
+}
