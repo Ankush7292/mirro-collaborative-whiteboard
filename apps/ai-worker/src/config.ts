@@ -32,6 +32,6 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
     aiProvider,
     aiApiKey: env.AI_API_KEY ?? '',
     aiBaseUrl: (env.AI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, ''),
-    aiModel: env.AI_MODEL ?? (aiProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'),
+    aiModel: env.AI_MODEL ?? (aiProvider === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini'),
   };
 }

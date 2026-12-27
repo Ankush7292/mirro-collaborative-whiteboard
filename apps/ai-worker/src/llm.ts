@@ -104,9 +104,15 @@ async function callStructuredLlm<S extends z.ZodTypeAny>(
     }
 
     const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
     };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    const text =
+      parts
+        .filter((p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0)
+        .at(-1)?.text ?? parts[0]?.text;
     if (!text) throw new Error('Gemini returned empty response');
     return schema.parse(extractJsonObject(text));
   }
