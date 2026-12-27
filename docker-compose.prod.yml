@@ -1,11 +1,22 @@
-# Production / VPS multi-service stack with automatic DB migrations & Caddy auto-HTTPS/WSS
+# Production / VPS multi-service stack tuned for custom port (HTTP-only) & low RAM (~350-450 MB total)
 # Usage on VPS:
-#   1. Copy .env.example to .env and set strong secrets + DOMAIN=your-domain.com
+#   1. Copy .env.example to .env and set APP_PORT (e.g. 8088), secrets, PUBLIC_APP_URL, ENABLE_EVAL_HOOKS=true
 #   2. docker compose -f docker-compose.prod.yml up -d --build
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    mem_limit: 256m
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=64MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "effective_cache_size=128MB"
+      - "-c"
+      - "max_connections=50"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mirro}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
@@ -21,7 +32,15 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    mem_limit: 96m
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "64mb"
+      - "--maxmemory-policy"
+      - "noeviction"
     volumes:
       - mirro_redis_data:/data
     healthcheck:
@@ -35,8 +54,10 @@ services:
       context: .
       dockerfile: docker/api.Dockerfile
     restart: "no"
+    mem_limit: 256m
     command: ["pnpm", "--filter", "@mirro/db", "db:migrate"]
     environment:
+      NODE_OPTIONS: "--max-old-space-size=192"
       DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
     depends_on:
       postgres:
@@ -47,8 +68,10 @@ services:
       context: .
       dockerfile: docker/sync.Dockerfile
     restart: unless-stopped
+    mem_limit: 320m
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=256"
       SYNC_PORT: 4001
       DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
       REDIS_URL: redis://redis:6379
@@ -73,8 +96,10 @@ services:
       context: .
       dockerfile: docker/api.Dockerfile
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=192"
       API_PORT: 4000
       DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
       REDIS_URL: redis://redis:6379
@@ -82,7 +107,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
       ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
-      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://mirro.hedg.co.in:8088}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -101,8 +126,10 @@ services:
       context: .
       dockerfile: docker/ai-worker.Dockerfile
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=192"
       DATABASE_URL: postgresql://${POSTGRES_USER:-mirro}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mirro}
       REDIS_URL: redis://redis:6379
       SYNC_INTERNAL_URL: http://sync:4001
@@ -124,15 +151,16 @@ services:
       context: .
       dockerfile: docker/web.Dockerfile
     restart: unless-stopped
+    mem_limit: 48m
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    mem_limit: 64m
     ports:
-      - "80:80"
-      - "443:443"
+      - "${APP_PORT:-8088}:80"
     environment:
-      DOMAIN: ${DOMAIN:-:80}
+      CADDY_SITE: ${CADDY_SITE:-:80}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - mirro_caddy_data:/data

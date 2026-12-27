@@ -1,4 +1,6 @@
-{$DOMAIN::80} {
+# Default ":80" serves HTTP + WebSocket cleanly on any custom host port (e.g. APP_PORT=8088 -> http://mirro.hedg.co.in:8088).
+# When you later want Caddy auto-HTTPS on 80/443, set CADDY_SITE=mirro.hedg.co.in.
+{$CADDY_SITE::80} {
   encode zstd gzip
 
   # REST API (auth, workspaces, boards, comments, eval hooks, AI job enqueue)
