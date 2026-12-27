@@ -76,6 +76,29 @@ function extractJsonObject(raw: string): unknown {
   return JSON.parse(slice);
 }
 
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  maxAttempts = 3,
+): Promise<Response> {
+  let lastRes: Response | null = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(45_000) });
+    if (res.ok) return res;
+    lastRes = res;
+    if ((res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503) && attempt < maxAttempts) {
+      await sleep(attempt * 1000);
+      continue;
+    }
+    return res;
+  }
+  return lastRes!;
+}
+
 async function callStructuredLlm<S extends z.ZodTypeAny>(
   config: WorkerConfig,
   systemPrompt: string,
@@ -84,10 +107,9 @@ async function callStructuredLlm<S extends z.ZodTypeAny>(
 ): Promise<z.output<S>> {
   if (config.aiProvider === 'gemini' && config.aiApiKey) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.aiModel)}:generateContent?key=${encodeURIComponent(config.aiApiKey)}`;
-    const res = await fetch(endpoint, {
+    const res = await fetchWithRetry(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -118,13 +140,12 @@ async function callStructuredLlm<S extends z.ZodTypeAny>(
   }
 
   if (config.aiProvider === 'openai_compatible' && config.aiApiKey) {
-    const res = await fetch(`${config.aiBaseUrl}/chat/completions`, {
+    const res = await fetchWithRetry(`${config.aiBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.aiApiKey}`,
       },
-      signal: AbortSignal.timeout(45_000),
       body: JSON.stringify({
         model: config.aiModel,
         temperature: 0.2,
@@ -419,27 +440,32 @@ export async function generateStickyClusters(
     stickies: stickies.map((s) => ({ id: s.id, text: s.text || '(empty note)' })),
   });
 
-  const raw = await callStructuredLlm(config, systemPrompt, userPrompt, ClusterOutputSchema);
+  try {
+    const raw = await callStructuredLlm(config, systemPrompt, userPrompt, ClusterOutputSchema);
 
-  // Guarantee every input sticky ID is covered exactly once (defensive against LLM omissions)
-  const validIds = new Set(stickies.map((s) => s.id));
-  const assigned = new Set<string>();
-  const cleaned: Array<{ label: string; noteIds: string[] }> = [];
+    // Guarantee every input sticky ID is covered exactly once (defensive against LLM omissions)
+    const validIds = new Set(stickies.map((s) => s.id));
+    const assigned = new Set<string>();
+    const cleaned: Array<{ label: string; noteIds: string[] }> = [];
 
-  for (const c of raw.clusters) {
-    const ids = c.noteIds.filter((id) => validIds.has(id) && !assigned.has(id));
-    if (ids.length > 0) {
-      ids.forEach((id) => assigned.add(id));
-      cleaned.push({ label: c.label.slice(0, 60), noteIds: ids });
+    for (const c of raw.clusters) {
+      const ids = c.noteIds.filter((id) => validIds.has(id) && !assigned.has(id));
+      if (ids.length > 0) {
+        ids.forEach((id) => assigned.add(id));
+        cleaned.push({ label: c.label.slice(0, 60), noteIds: ids });
+      }
     }
-  }
 
-  const missing = stickies.map((s) => s.id).filter((id) => !assigned.has(id));
-  if (missing.length > 0) {
-    cleaned.push({ label: 'Other Notes', noteIds: missing });
-  }
+    const missing = stickies.map((s) => s.id).filter((id) => !assigned.has(id));
+    if (missing.length > 0) {
+      cleaned.push({ label: 'Other Notes', noteIds: missing });
+    }
 
-  return { clusters: cleaned };
+    return { clusters: cleaned };
+  } catch (err) {
+    console.warn('[ai-worker] Remote LLM cluster failed after retries, using resilient fallback:', err);
+    return mockClusterStickies(stickies);
+  }
 }
 
 export async function generateDiagramFromText(
@@ -453,24 +479,29 @@ export async function generateDiagramFromText(
   const systemPrompt =
     'You are a principal software architect. Convert the user request into a clean editable whiteboard diagram graph with 4 to 10 nodes, clear short labels, optional logical groups, and directed edges. Use "ellipse" for databases/caches and "rect" for services/clients/queues. Return ONLY valid JSON matching: {"title":"...","groups":[{"key":"g1","label":"..."}],"nodes":[{"key":"n1","type":"rect|ellipse|sticky","label":"...","group":"g1"}],"edges":[{"from":"n1","to":"n2","label":"..."}]}';
 
-  const result = await callStructuredLlm(config, systemPrompt, prompt, DiagramOutputSchema);
+  try {
+    const result = await callStructuredLlm(config, systemPrompt, prompt, DiagramOutputSchema);
 
-  // Deduplicate node keys defensively against noisy LLM responses
-  const seenKeys = new Set<string>();
-  const uniqueNodes = result.nodes.filter((n) => {
-    if (seenKeys.has(n.key)) return false;
-    seenKeys.add(n.key);
-    return true;
-  });
+    // Deduplicate node keys defensively against noisy LLM responses
+    const seenKeys = new Set<string>();
+    const uniqueNodes = result.nodes.filter((n) => {
+      if (seenKeys.has(n.key)) return false;
+      seenKeys.add(n.key);
+      return true;
+    });
 
-  // Keep only edges referencing valid node keys
-  return {
-    ...result,
-    nodes: uniqueNodes,
-    edges: result.edges.filter(
-      (e) => seenKeys.has(e.from) && seenKeys.has(e.to) && e.from !== e.to,
-    ),
-  };
+    // Keep only edges referencing valid node keys
+    return {
+      ...result,
+      nodes: uniqueNodes,
+      edges: result.edges.filter(
+        (e) => seenKeys.has(e.from) && seenKeys.has(e.to) && e.from !== e.to,
+      ),
+    };
+  } catch (err) {
+    console.warn('[ai-worker] Remote LLM diagram failed after retries, using resilient fallback:', err);
+    return mockTextToDiagram(prompt);
+  }
 }
 
 export async function generateBoardSummary(
@@ -494,5 +525,10 @@ export async function generateBoardSummary(
     items: compactBoard,
   });
 
-  return callStructuredLlm(config, systemPrompt, userPrompt, SummaryOutputSchema);
+  try {
+    return await callStructuredLlm(config, systemPrompt, userPrompt, SummaryOutputSchema);
+  } catch (err) {
+    console.warn('[ai-worker] Remote LLM summary failed after retries, using resilient fallback:', err);
+    return mockSummarizeBoard(objects);
+  }
 }
